@@ -1,0 +1,22 @@
+# Phase 1: environment bootstrap (Odoo access uses the stdlib xmlrpc client)
+python-dotenv>=1.0
+
+# Phase 2: synthetic data generator (planning)
+numpy>=2.0
+pandas>=2.2
+
+# Phase 3: extraction (Odoo API -> bronze Parquet; HTTP uses the stdlib)
+# Pinned: verified 2026-12-10 on Python 3.14. DuckDB 2.x is a new major line.
+duckdb==2.0.1
+pyarrow==26.0.1
+PyYAML==6.0.4
+
+# Phase 4b: semantic layer (request/response models; Phase 7 derives tool schemas from them)
+pydantic==2.14.4
+
+# Phase 5: dashboards. Charts use st.echarts_chart (ECharts 6.1 ships inside Streamlit;
+# switched from Plotly 2026-12-14), so no separate chart library.
+streamlit==1.68.0
+
+# Tests
+pytest==9.2.0

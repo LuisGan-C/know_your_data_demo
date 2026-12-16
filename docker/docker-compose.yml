@@ -1,0 +1,49 @@
+# Local Odoo 19 Community + PostgreSQL for the analytics demo.
+#
+# Run from the project root so the root .env file is used for interpolation:
+#   docker compose --env-file .env -f docker/docker-compose.yml up -d
+name: kyd-odoo
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER must be set in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+    volumes:
+      - odoo-db-data:/var/lib/postgresql/data
+    # Bound to localhost only; used later by the "database mode" extractor.
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5433}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  odoo:
+    image: odoo:19.0
+    depends_on:
+      db:
+        condition: service_healthy
+    # Wrapper writes odoo.conf (with the master password from .env) and then
+    # hands over to the image's own entrypoint.
+    entrypoint: ["/bin/bash", "/usr/local/bin/kyd-entrypoint.sh"]
+    command: ["odoo"]
+    environment:
+      HOST: db
+      USER: ${POSTGRES_USER}
+      PASSWORD: ${POSTGRES_PASSWORD}
+      ODOO_MASTER_PASSWORD: ${ODOO_MASTER_PASSWORD:?ODOO_MASTER_PASSWORD must be set in .env}
+    ports:
+      - "127.0.0.1:${ODOO_PORT:-8069}:8069"
+    volumes:
+      - odoo-web-data:/var/lib/odoo
+      - ./odoo-entrypoint.sh:/usr/local/bin/kyd-entrypoint.sh:ro
+    restart: unless-stopped
+
+volumes:
+  odoo-db-data:
+  odoo-web-data:

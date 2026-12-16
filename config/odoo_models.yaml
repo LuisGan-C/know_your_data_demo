@@ -1,0 +1,146 @@
+# Models and fields extracted from Odoo into bronze (Phase 3).
+#
+# Per model:
+#   fields      Fields to read. `id` and `write_date` are always added.
+#               A field missing on the connected Odoo version FAILS the run,
+#               unless it is listed under `optional_fields`.
+#   optional_fields
+#               Read when the field exists; skipped with a warning otherwise
+#               (fields that differ between Odoo 17/18/19 or need a module).
+#   domain      Extra Odoo domain applied on every run (default: none).
+#   mode        incremental (default): rows with write_date >= watermark - lookback.
+#               snapshot: every row on every run (small tables or state tables).
+#               Incremental models may only use STORED fields: a computed/related
+#               field (e.g. product.product.categ_id, taken from the template) can
+#               change without touching the record's write_date, so it would go
+#               stale in bronze. Take such values from the model that stores them.
+#   optional    true: skip the model when it does not exist on this Odoo
+#               (e.g. product.value only exists in Odoo 19+).
+#   batch_size  Rows per API call (default: defaults.batch_size).
+#
+# Archived records are always included (context active_test=False).
+# Field names are verified against Odoo 19 with:
+#   python run_pipeline.py --stage extract --check
+
+defaults:
+  batch_size: 2000
+  lookback_minutes: 15
+
+models:
+
+  # ---------------------------------------------------------------- master data
+  res.partner:
+    fields: [name, complete_name, ref, is_company, parent_id, commercial_partner_id,
+             customer_rank, supplier_rank, vat, street, city, zip, state_id, country_id,
+             user_id, property_payment_term_id, property_supplier_payment_term_id,
+             category_id, lang, active, company_id, create_date]
+
+  res.partner.category:
+    # Partner tags; the customer segment is a child of the tag "Segmento".
+    fields: [name, parent_id, active, create_date]
+
+  res.users:
+    # The user's name is stored on its partner (partner_id); the team membership on sale_team_id.
+    fields: [login, partner_id, active, company_id, create_date]
+    optional_fields: [sale_team_id]
+
+  crm.team:
+    fields: [name, user_id, active, company_id, create_date]
+
+  product.category:
+    fields: [name, complete_name, parent_id, property_cost_method, create_date]
+
+  product.template:
+    fields: [name, default_code, type, categ_id, list_price, uom_id, sale_ok, purchase_ok,
+             invoice_policy, active, company_id, create_date]
+    optional_fields: [is_storable, purchase_method]
+
+  product.product:
+    # Name, category and sale price live on product.template (joined in silver).
+    fields: [default_code, product_tmpl_id, standard_price, active, create_date]
+
+  stock.warehouse:
+    fields: [name, code, lot_stock_id, active, company_id, create_date]
+
+  stock.location:
+    fields: [name, complete_name, usage, location_id, warehouse_id, active, company_id, create_date]
+
+  account.payment.term:
+    fields: [name, active, company_id, create_date]
+
+  # --------------------------------------------------------------------- sales
+  sale.order:
+    fields: [name, state, date_order, partner_id, partner_invoice_id, user_id, team_id,
+             warehouse_id, payment_term_id, pricelist_id, currency_id, amount_untaxed,
+             amount_tax, amount_total, invoice_status, client_order_ref, company_id,
+             create_date]
+    optional_fields: [margin, commitment_date]
+
+  sale.order.line:
+    fields: [order_id, sequence, display_type, product_id, name, product_uom_qty, qty_delivered,
+             qty_invoiced, price_unit, discount, price_subtotal, price_total, salesman_id,
+             order_partner_id, state, currency_id, company_id, create_date]
+    optional_fields: [purchase_price, margin, margin_percent]
+
+  # ---------------------------------------------------- invoicing / AR / AP
+  account.move:
+    domain: [[move_type, in, [out_invoice, out_refund, in_invoice, in_refund, entry]]]
+    fields: [name, move_type, state, date, invoice_date, invoice_date_due, partner_id,
+             commercial_partner_id, invoice_user_id, team_id, invoice_payment_term_id,
+             journal_id, currency_id, amount_untaxed, amount_tax, amount_total,
+             amount_residual, amount_untaxed_signed, amount_total_signed,
+             amount_residual_signed, payment_state, invoice_origin, ref, reversed_entry_id,
+             company_id, create_date]
+
+  account.move.line:
+    # Every line of every posted or draft move: product lines (revenue), COGS lines,
+    # receivable/payable lines (AR/AP). Filtering happens in silver.
+    fields: [move_id, parent_state, date, journal_id, account_id, partner_id,
+             product_id, name, display_type, quantity, price_unit, discount, price_subtotal,
+             price_total, balance, debit, credit, amount_currency, amount_residual,
+             currency_id, date_maturity, reconciled, full_reconcile_id, sale_line_ids,
+             purchase_line_id, company_id, create_date]
+    batch_size: 5000
+
+  account.payment:
+    fields: [name, date, amount, payment_type, partner_type, partner_id, journal_id, state,
+             move_id, currency_id, memo, company_id, create_date]
+    optional_fields: [is_reconciled, is_matched]
+
+  account.partial.reconcile:
+    # Links a receivable/payable line with the line that settled it; the payment date
+    # of an invoice is the max_date of its partials.
+    fields: [debit_move_id, credit_move_id, amount, debit_amount_currency,
+             credit_amount_currency, full_reconcile_id, max_date, company_id, create_date]
+
+  # ----------------------------------------------------------------- inventory
+  stock.move:
+    fields: [reference, product_id, product_uom_qty, quantity, product_uom, state, date,
+             location_id, location_dest_id, picking_id, origin, sale_line_id,
+             purchase_line_id, price_unit, company_id, create_date]
+    optional_fields: [value, is_in, is_out, picking_type_id, warehouse_id]
+    batch_size: 5000
+
+  stock.quant:
+    # Current on-hand quantities: a full snapshot each run (the history comes from stock.move).
+    mode: snapshot
+    domain: [[location_id.usage, '=', internal]]
+    fields: [product_id, location_id, warehouse_id, quantity, reserved_quantity, company_id,
+             create_date]
+    optional_fields: [value, in_date]
+
+  product.value:
+    # Odoo 19+: history of manual average-cost anchors (and per-move valuations).
+    optional: true
+    fields: [product_id, value, date, move_id, company_id, create_date]
+
+  # ---------------------------------------------------------------- purchasing
+  purchase.order:
+    fields: [name, state, date_order, date_approve, partner_id, partner_ref, user_id,
+             payment_term_id, currency_id, amount_untaxed, amount_tax, amount_total,
+             invoice_status, receipt_status, date_planned, company_id, create_date]
+
+  purchase.order.line:
+    fields: [order_id, sequence, display_type, product_id, name, product_qty, qty_received,
+             qty_invoiced, price_unit, discount, price_subtotal, price_total, date_planned,
+             partner_id, company_id, create_date]

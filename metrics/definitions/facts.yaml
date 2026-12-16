@@ -1,0 +1,60 @@
+# Fact tables the semantic layer can query (all in the gold schema).
+#
+# kind
+#   flow      Additive over time: rows are filtered to the period by `date`.
+#   balance   A state "as of" a date (e.g. open receivables). `as_of_condition` says which
+#             rows are open at {as_of}; the period's end date is used as {as_of}.
+#   snapshot  Pre-computed states (e.g. stock at each month end and at the data date):
+#             the latest `date` on or before {as_of} is used.
+# keys       Foreign keys the fact carries; a dimension whose `key` is listed here can
+#            cut the fact. Time dimensions (mes, trimestre, anio) work with every fact.
+#
+# SQL in this file is trusted configuration (reviewed in git), never user input.
+# The fact table is always aliased `f`.
+
+ventas:
+  table: gold.fact_sales_line
+  kind: flow
+  date: invoice_date
+  keys: [product_id, customer_id, salesperson_id, team_id, warehouse_id]
+  label: {es: Ventas facturadas, en: Invoiced sales}
+
+facturacion:
+  # The same invoices as receivables, amounts INCLUDING IVA (for DSO).
+  table: gold.fact_ar_invoice
+  kind: flow
+  date: invoice_date
+  keys: [customer_id, salesperson_id, team_id]
+  label: {es: Facturación con IVA, en: Invoicing incl. IVA}
+
+cxc:
+  table: gold.fact_ar_invoice
+  kind: balance
+  # Open at {as_of}: invoiced on or before it and not yet paid by then. Exact without
+  # partial payments (see README Known limitations, Phase 4a).
+  as_of_condition: "f.invoice_date <= {as_of} AND (f.paid_date IS NULL OR f.paid_date > {as_of})"
+  keys: [customer_id, salesperson_id, team_id]
+  label: {es: Cuentas por cobrar, en: Accounts receivable}
+
+inventario:
+  table: gold.fact_inventory_snapshot
+  kind: snapshot
+  date: snapshot_date
+  keys: [product_id, warehouse_id]
+  label: {es: Inventario, en: Inventory}
+
+compras:
+  table: gold.fact_purchase_line
+  kind: flow
+  date: order_date
+  keys: [product_id, vendor_id, warehouse_id]
+  label: {es: Compras, en: Purchases}
+
+metas:
+  # Monthly targets (one row per month and salesperson, dated the 1st of the month):
+  # a period includes the targets of the months that START inside it.
+  table: gold.targets_monthly
+  kind: flow
+  date: month_start
+  keys: [salesperson_id, team_id]
+  label: {es: Metas de venta, en: Sales targets}

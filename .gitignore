@@ -1,0 +1,25 @@
+# Secrets: .env holds real credentials and the Odoo API key, as do any variants
+# (.env.local, .env.prod, ...). Only the placeholder template is committed.
+.env
+.env.*
+*.env
+!.env.example
+.streamlit/secrets.toml
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local data / scratch
+data/
+backups/
+temp_files/
+*.duckdb
+*.duckdb.wal
+*.parquet
+
+# Editors and local assistant settings
+.idea/
+.vscode/
+.claude/

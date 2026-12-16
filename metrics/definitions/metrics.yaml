@@ -1,0 +1,269 @@
+# Metrics. Two kinds:
+#
+#   Base metric:   fact + agg (sum, the default | count_distinct) of a SQL `expr` over the
+#                  fact (alias f).
+#                  Optional `where`: a condition (FILTER clause); {as_of} is the as-of date
+#                  (balance/snapshot facts only).
+#                  Optional `window_days`: ignore the period's start and use the N days
+#                  ending on the period's end (e.g. the 90 days behind DSO).
+#   Ratio metric:  ratio: [numerator, denominator] of two BASE metrics, times `scale`
+#                  (default 1). Always a ratio of sums, never an average of ratios.
+#                  The two sides may come from different facts; the ratio can then only be
+#                  cut by the dimensions both facts share.
+#
+# unit: MXN | pct (a fraction: 0.31 = 31%) | days | qty | count
+# public: false hides helper metrics from list_metrics (they can still be queried).
+# Revenue is always before IVA; receivables include IVA (what the customer owes).
+
+# ---------------------------------------------------------------- sales
+ingreso_neto:
+  fact: ventas
+  expr: f.revenue
+  unit: MXN
+  label: {es: Ingreso neto, en: Net revenue}
+  definition:
+    es: Venta facturada antes de IVA, neta de descuentos y notas de crédito.
+    en: Invoiced sales before IVA, net of discounts and credit notes.
+
+venta_bruta:
+  fact: ventas
+  expr: f.gross_amount
+  unit: MXN
+  label: {es: Venta a precio de lista, en: Sales at list price}
+  definition:
+    es: Cantidad facturada por precio unitario, antes de descuento y de IVA.
+    en: Invoiced quantity times unit price, before discount and IVA.
+
+descuento:
+  fact: ventas
+  expr: f.discount_amount
+  unit: MXN
+  label: {es: Descuento otorgado, en: Discount given}
+  definition:
+    es: Diferencia entre la venta a precio de lista y el ingreso neto.
+    en: Sales at list price minus net revenue.
+
+costo_venta:
+  fact: ventas
+  expr: f.cost
+  unit: MXN
+  label: {es: Costo de venta, en: Cost of sales}
+  definition:
+    es: Cantidad facturada por el costo promedio del producto al confirmar el pedido.
+    en: Invoiced quantity times the product's average cost when the order was confirmed.
+
+utilidad_bruta:
+  fact: ventas
+  expr: f.gross_margin
+  unit: MXN
+  label: {es: Utilidad bruta, en: Gross profit}
+  definition:
+    es: Ingreso neto menos costo de venta.
+    en: Net revenue minus cost of sales.
+
+margen_pct:
+  ratio: [utilidad_bruta, ingreso_neto]
+  unit: pct
+  label: {es: Margen bruto, en: Gross margin}
+  definition:
+    es: Utilidad bruta entre ingreso neto (suma entre suma).
+    en: Gross profit divided by net revenue (sum over sum).
+
+descuento_pct:
+  ratio: [descuento, venta_bruta]
+  unit: pct
+  label: {es: Descuento promedio, en: Average discount}
+  definition:
+    es: Descuento otorgado entre venta a precio de lista, ponderado por monto.
+    en: Discount given divided by sales at list price, weighted by amount.
+
+cantidad_vendida:
+  fact: ventas
+  expr: f.qty
+  unit: qty
+  label: {es: Unidades vendidas, en: Units sold}
+  definition:
+    es: Unidades facturadas, netas de devoluciones.
+    en: Invoiced units, net of returns.
+
+num_facturas:
+  fact: ventas
+  agg: count_distinct
+  expr: f.invoice_id
+  where: "f.move_type = 'out_invoice'"
+  unit: count
+  label: {es: Facturas, en: Invoices}
+  definition:
+    es: Número de facturas de cliente publicadas (sin notas de crédito).
+    en: Number of posted customer invoices (credit notes excluded).
+
+num_clientes:
+  fact: ventas
+  agg: count_distinct
+  expr: f.customer_id
+  unit: count
+  label: {es: Clientes con compra, en: Buying customers}
+  definition:
+    es: Clientes distintos con al menos una factura en el periodo.
+    en: Distinct customers with at least one invoice in the period.
+
+ticket_promedio:
+  ratio: [ingreso_neto, num_facturas]
+  unit: MXN
+  label: {es: Ticket promedio, en: Average invoice}
+  definition:
+    es: Ingreso neto entre número de facturas.
+    en: Net revenue divided by the number of invoices.
+
+# ---------------------------------------------------------------- targets
+meta_ventas:
+  fact: metas
+  expr: f.target_amount
+  unit: MXN
+  label: {es: Meta de venta, en: Sales target}
+  definition:
+    es: Meta mensual de ingreso neto por vendedor (de los meses que inician en el periodo).
+    en: Monthly net-revenue target per salesperson (months starting in the period).
+
+avance_meta_pct:
+  ratio: [ingreso_neto, meta_ventas]
+  unit: pct
+  label: {es: Avance vs meta, en: Attainment vs target}
+  definition:
+    es: Ingreso neto entre la meta de venta del mismo periodo.
+    en: Net revenue divided by the sales target of the same period.
+
+# ---------------------------------------------------------------- receivables
+cxc_saldo:
+  fact: cxc
+  expr: f.amount_total
+  unit: MXN
+  label: {es: Saldo por cobrar, en: Receivables balance}
+  definition:
+    es: Facturas con IVA pendientes de pago al cierre del periodo.
+    en: Invoices incl. IVA still unpaid at the end of the period.
+
+cxc_vencido:
+  fact: cxc
+  expr: f.amount_total
+  where: "f.due_date < {as_of}"
+  unit: MXN
+  label: {es: Saldo vencido, en: Overdue balance}
+  definition:
+    es: Saldo por cobrar cuya fecha de vencimiento ya pasó al cierre del periodo.
+    en: Receivables past their due date at the end of the period.
+
+cxc_vencido_90:
+  fact: cxc
+  expr: f.amount_total
+  where: "date_diff('day', f.due_date, {as_of}) > 90"
+  unit: MXN
+  label: {es: Vencido a más de 90 días, en: Overdue more than 90 days}
+  definition:
+    es: Saldo por cobrar con más de 90 días de vencido al cierre del periodo.
+    en: Receivables more than 90 days past due at the end of the period.
+
+cxc_vencido_pct:
+  ratio: [cxc_vencido, cxc_saldo]
+  unit: pct
+  label: {es: Porcentaje vencido, en: Share overdue}
+  definition:
+    es: Saldo vencido entre saldo por cobrar.
+    en: Overdue balance divided by the receivables balance.
+
+facturacion_90d:
+  fact: facturacion
+  expr: f.amount_total
+  window_days: 90
+  unit: MXN
+  public: false
+  label: {es: Facturación con IVA (90 días), en: Invoicing incl. IVA (90 days)}
+  definition:
+    es: Facturas con IVA emitidas en los 90 días que terminan al cierre del periodo.
+    en: Invoices incl. IVA issued in the 90 days ending at the end of the period.
+
+dso:
+  ratio: [cxc_saldo, facturacion_90d]
+  scale: 90
+  unit: days
+  label: {es: Días de cobro (DSO), en: Days sales outstanding (DSO)}
+  definition:
+    es: Saldo por cobrar entre la facturación con IVA de los últimos 90 días, por 90.
+    en: Receivables balance divided by invoicing incl. IVA over the last 90 days, times 90.
+
+# ---------------------------------------------------------------- inventory
+valor_inventario:
+  fact: inventario
+  expr: f.value
+  unit: MXN
+  label: {es: Valor de inventario, en: Inventory value}
+  definition:
+    es: Existencias por costo promedio, al cierre del periodo.
+    en: Stock on hand times average cost, at the end of the period.
+
+existencias:
+  fact: inventario
+  expr: f.qty
+  unit: qty
+  label: {es: Existencias, en: Units on hand}
+  definition:
+    es: Unidades en almacén al cierre del periodo.
+    en: Units in stock at the end of the period.
+
+valor_sin_movimiento_180:
+  fact: inventario
+  expr: f.value
+  where: "f.days_since_last_move > 180"
+  unit: MXN
+  label: {es: Inventario sin movimiento (+180 días), en: Stock without movement (180+ days)}
+  definition:
+    es: Valor del inventario cuyo último movimiento en el almacén fue hace más de 180 días.
+    en: Value of stock whose last movement in its warehouse was more than 180 days ago.
+
+valor_x_dias_sin_movimiento:
+  fact: inventario
+  expr: f.value * f.days_since_last_move
+  unit: MXN
+  public: false
+  label: {es: Valor por días sin movimiento, en: Value times days without movement}
+  definition:
+    es: Auxiliar para el promedio ponderado de días sin movimiento.
+    en: Helper for the value-weighted average days without movement.
+
+dias_sin_movimiento:
+  ratio: [valor_x_dias_sin_movimiento, valor_inventario]
+  unit: days
+  label: {es: Días sin movimiento (promedio), en: Days without movement (average)}
+  definition:
+    es: Días desde el último movimiento, promedio ponderado por valor.
+    en: Days since the last movement, value-weighted average.
+
+costo_venta_90d:
+  fact: ventas
+  expr: f.cost
+  window_days: 90
+  unit: MXN
+  public: false
+  label: {es: Costo de venta (90 días), en: Cost of sales (90 days)}
+  definition:
+    es: Costo de venta de los 90 días que terminan al cierre del periodo.
+    en: Cost of sales over the 90 days ending at the end of the period.
+
+dias_inventario:
+  ratio: [valor_inventario, costo_venta_90d]
+  scale: 90
+  unit: days
+  label: {es: Días de inventario, en: Days of inventory}
+  definition:
+    es: Valor de inventario entre el costo de venta de los últimos 90 días, por 90.
+    en: Inventory value divided by the cost of sales over the last 90 days, times 90.
+
+# ---------------------------------------------------------------- purchases
+compras_monto:
+  fact: compras
+  expr: f.amount_untaxed
+  unit: MXN
+  label: {es: Compras, en: Purchases}
+  definition:
+    es: Órdenes de compra confirmadas antes de IVA, por fecha de pedido.
+    en: Confirmed purchase orders before IVA, by order date.

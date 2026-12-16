@@ -1,0 +1,67 @@
+# Dimensions: how metrics can be grouped and filtered.
+#
+# Entity dimensions join a gold dim_* table on `key` (the fact must list that key).
+# Names always come from the dim_* tables, never from copies on the facts.
+# Time dimensions take a column of gold.dim_date: for flow facts the fact's date,
+# for balance/snapshot facts the last day of each bucket inside the period.
+
+producto:
+  table: gold.dim_product
+  key: product_id
+  column: product_name
+  label: {es: Producto, en: Product}
+
+categoria:
+  table: gold.dim_product
+  key: product_id
+  column: category_name
+  label: {es: Categoría, en: Category}
+
+cliente:
+  table: gold.dim_customer
+  key: customer_id
+  column: customer_name
+  label: {es: Cliente, en: Customer}
+
+segmento:
+  table: gold.dim_customer
+  key: customer_id
+  column: segment
+  label: {es: Segmento, en: Segment}
+
+vendedor:
+  table: gold.dim_salesperson
+  key: salesperson_id
+  column: salesperson_name
+  label: {es: Vendedor, en: Salesperson}
+
+equipo:
+  # The team on each document (historical), not the salesperson's current team.
+  table: gold.dim_team
+  key: team_id
+  column: team_name
+  label: {es: Equipo de ventas, en: Sales team}
+
+almacen:
+  table: gold.dim_warehouse
+  key: warehouse_id
+  column: warehouse_name
+  label: {es: Almacén, en: Warehouse}
+
+proveedor:
+  table: gold.dim_vendor
+  key: vendor_id
+  column: vendor_name
+  label: {es: Proveedor, en: Vendor}
+
+mes:
+  time_column: year_month
+  label: {es: Mes, en: Month}
+
+trimestre:
+  time_column: year_quarter
+  label: {es: Trimestre, en: Quarter}
+
+anio:
+  time_column: year
+  label: {es: Año, en: Year}
